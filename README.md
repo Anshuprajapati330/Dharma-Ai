@@ -91,6 +91,14 @@ python -m pytest -q
 
 ## Deployment
 
+- Streamlit Community Cloud:
+  1. Deploy `chatbot.py` from the `main` branch.
+  2. Deploy the FastAPI service separately (Render, Railway, or another host).
+  3. In Streamlit Cloud, add `API_BASE_URL = "https://your-public-api.example"` under **Settings > Secrets**.
+  4. Set the backend's `CORS_ORIGINS` to the exact Streamlit app URL, for example
+     `https://your-app-name.streamlit.app`.
+  5. Set `JWT_SECRET_KEY`, `GROQ_API_KEY`, and a persistent `DATABASE_URL` on the backend.
+     Do not put backend secrets in Streamlit app secrets.
 - Docker: build with `docker build -t dharma-ai .`
 - Render: the included `render.yaml` defines separate API and Streamlit services.
 - Configure a managed PostgreSQL database and set its connection string as the API service's `DATABASE_URL`.

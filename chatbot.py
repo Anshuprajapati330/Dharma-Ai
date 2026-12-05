@@ -28,6 +28,11 @@ st.set_page_config(
 API_BASE_URL = os.getenv("API_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
 APP_DIR = Path(__file__).resolve().parent
 
+try:
+    API_BASE_URL = str(st.secrets.get("API_BASE_URL", API_BASE_URL)).rstrip("/")
+except Exception:
+    pass
+
 # ============================================================
 # BILINGUAL UI DICTIONARY
 # ============================================================
