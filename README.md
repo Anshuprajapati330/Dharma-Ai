@@ -61,9 +61,8 @@ Open two PowerShell terminals in the project directory and run:
 
 The frontend defers its local API health check until login or signup, so a
 backend that is still starting does not block the initial page render.
-The knowledge-base embedding model also warms up in the background from the
-initial page load, so its first-time download and load can happen while you are
-on the login screen rather than after you send your first message.
+The knowledge-base embedding model loads in the background when the first
+message is sent, keeping the initial login page load lightweight.
 
 ## Runtime behavior
 

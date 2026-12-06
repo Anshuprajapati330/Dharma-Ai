@@ -1653,7 +1653,6 @@ if (!window.dharmaVoiceClickHandlerInstalled) {
 # ============================================================
 # LOGIN / SIGNUP VIEW (Preserved & Enhanced)
 # ============================================================
-start_ai_warmup()
 
 wisdom = st.session_state.daily_wisdom
 wisdom_text = wisdom["hindi"] if st.session_state.language == "hi" else wisdom["english"]
@@ -2250,6 +2249,7 @@ else:
 
         with st.spinner(t("generating_response")):
             try:
+                start_ai_warmup()
                 if not st.session_state.ai_warmup_complete.is_set():
                     st.info(t("starting_ai"))
                 if not st.session_state.ai_warmup_complete.wait(timeout=300):
