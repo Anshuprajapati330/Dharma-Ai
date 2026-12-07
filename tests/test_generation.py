@@ -148,6 +148,9 @@ class GenerationTests(unittest.TestCase):
             "I still don't understand.",
             "मुझे उदाहरण दीजिए",
             "इसे हिंदी में समझाइए",
+            "how to deal with stress",
+            "can we fight",
+            "ky hame ladna chiya",
         ]
 
         for query in follow_ups:
@@ -367,7 +370,7 @@ class GenerationTests(unittest.TestCase):
         self.assertIn("without adding new advice", messages[0]["content"])
         self.assertEqual(messages[2]["content"], "Start with one small action.")
 
-    def test_follow_up_retrieval_query_includes_both_previous_turns(self):
+    def test_follow_up_retrieval_query_uses_current_question_only(self):
         history = [
             {"role": "user", "content": "How can I overcome fear of failure?"},
             {"role": "assistant", "content": "Start with one small action."},
@@ -375,9 +378,7 @@ class GenerationTests(unittest.TestCase):
 
         retrieval_query = dharma_ai._build_retrieval_query("Explain reasons.", history)
 
-        self.assertIn("How can I overcome fear of failure?", retrieval_query)
-        self.assertIn("Start with one small action.", retrieval_query)
-        self.assertTrue(retrieval_query.endswith("Explain reasons."))
+        self.assertEqual(retrieval_query, "Explain reasons.")
 
 
 if __name__ == "__main__":

@@ -1349,6 +1349,7 @@ async function dharmaPlayServerAudio(text, lang, requestId) {
             currentAudioObjectUrl = null;
         }
         currentSpeechPaused = false;
+        throw err;
     } finally {
         if (currentAudioAbortController === controller) {
             currentAudioAbortController = null;
@@ -1409,7 +1410,33 @@ async function dharmaSpeak(text, targetLang) {
     }
     if (requestId !== speechRequestId) return;
 
-    return dharmaPlayServerAudio(cleanText, targetLang, requestId);
+    try {
+        return await dharmaPlayServerAudio(cleanText, targetLang, requestId);
+    } catch (error) {
+        console.error('Configured backend audio failed:', error);
+    }
+
+    if (requestId !== speechRequestId) return;
+    if (!('speechSynthesis' in window)) {
+        showVoiceStatus('Audio is unavailable in this browser.', 5000);
+        return;
+    }
+
+    const fallbackUtterance = new SpeechSynthesisUtterance(cleanText);
+    fallbackUtterance.lang = targetLang === 'hi' ? 'hi-IN' : 'en-US';
+    fallbackUtterance.rate = 0.92;
+    fallbackUtterance.pitch = 1;
+    fallbackUtterance.onstart = () => showVoiceStatus(
+        targetLang === 'hi' ? '🔊 Playing Hindi audio.' : '🔊 Playing English audio.',
+        15000
+    );
+    fallbackUtterance.onend = () => showVoiceStatus('Playback completed.', 2000);
+    fallbackUtterance.onerror = (event) => {
+        console.error('Browser speech playback failed:', event);
+        showVoiceStatus('Audio playback is unavailable. Try a supported browser.', 5000);
+    };
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(fallbackUtterance);
 }
 
 if (!window.dharmaChatActionHandlerInstalled) {

@@ -205,6 +205,13 @@ _FOLLOW_UP_PATTERNS = (
     r"\bexample\b",
     r"\bexplain\b",
     r"\bmore\b",
+    r"\bstress\b",
+    r"\bfight\b",
+    r"\bconflict\b",
+    r"\bcareer\b",
+    r"\bdecision\b",
+    r"\bchoose\b",
+    r"\bshould i\b",
     r"\bsecond point\b",
     r"\bfirst point\b",
     r"\bstill don.t understand\b",
@@ -215,6 +222,19 @@ _FOLLOW_UP_PATTERNS = (
     r"और बत",
     r"इसे",
     r"ऐसा क्यों",
+    r"तनाव",
+    r"स्ट्रेस",
+    r"लड़",
+    r"ladna",
+    r"lad\s",
+    r"युद्ध",
+    r"संघर्ष",
+    r"करियर",
+    r"नौकरी",
+    r"फैसला",
+    r"चुन",
+    r"क्या.*कर",
+    r"क्या.*चाहिए",
 )
 
 
@@ -241,10 +261,10 @@ def _response_language(query: str, preferred_language: str) -> str:
 
 
 def _build_retrieval_query(query: str, history: list[dict[str, str]]) -> str:
-    relevant_history = history[-2:]
-    return "\n".join(
-        [message["content"] for message in relevant_history] + [query]
-    )
+    # Retrieve against the latest question. Prior answers are for conversational
+    # context, not a search query; including them makes every follow-up inherit
+    # the topic and verse from the previous turn.
+    return _preprocess_query(query)
 
 
 def _format_reference(item: dict) -> str:
