@@ -12,13 +12,29 @@ import chromadb
 from chromadb.utils import embedding_functions
 from dotenv import load_dotenv
 from groq import Groq
+from streamlit.errors import StreamlitSecretNotFoundError
 
 load_dotenv()
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b"
-GROQ_MODEL = os.getenv("GROQ_MODEL", DEFAULT_GROQ_MODEL)
+
+
+def _read_streamlit_secret(name: str) -> str | None:
+    try:
+        import streamlit as st
+
+        return st.secrets.get(name)
+    except StreamlitSecretNotFoundError:
+        return None
+
+
+def _get_setting(name: str, default: str | None = None) -> str | None:
+    return os.getenv(name) or _read_streamlit_secret(name) or default
+
+
+GROQ_MODEL = _get_setting("GROQ_MODEL") or DEFAULT_GROQ_MODEL
 COLLECTION_NAME = "ethics_collection_v3"
 _chroma_load_lock = Lock()
 _TRANSLATION_CACHE_MAX_ENTRIES = 256
@@ -52,7 +68,7 @@ def set_cached_translation(text: str, target_language: str, result: str) -> None
 
 
 def load_groq() -> Groq:
-    api_key = os.getenv("GROQ_API_KEY")
+    api_key = _get_setting("GROQ_API_KEY")
     if not api_key:
         raise EnvironmentError("Missing GROQ_API_KEY.")
     return Groq(api_key=api_key)
@@ -507,7 +523,7 @@ def generate_response(
         items = []
     context = _build_context(items[:4])
 
-    if not os.getenv("GROQ_API_KEY"):
+    if not _get_setting("GROQ_API_KEY"):
         if not items:
             return (
                 "मुझे ज्ञानकोश में इस विषय पर पर्याप्त सामग्री नहीं मिली। "

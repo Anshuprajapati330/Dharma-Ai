@@ -7,6 +7,17 @@ import dharma_ai
 
 
 class GenerationTests(unittest.TestCase):
+    @patch.dict(os.environ, {"GROQ_API_KEY": ""})
+    @patch("dharma_ai.Groq")
+    @patch("dharma_ai._read_streamlit_secret", return_value="streamlit-test-key")
+    def test_load_groq_reads_api_key_from_streamlit_secrets(
+        self, read_secret, groq_client
+    ):
+        dharma_ai.load_groq()
+
+        read_secret.assert_called_once_with("GROQ_API_KEY")
+        groq_client.assert_called_once_with(api_key="streamlit-test-key")
+
     @patch.dict(os.environ, {"GROQ_API_KEY": "test-key"})
     @patch("dharma_ai.load_groq")
     @patch("dharma_ai.load_chroma")
