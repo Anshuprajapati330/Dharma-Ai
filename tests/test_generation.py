@@ -39,13 +39,15 @@ class GenerationTests(unittest.TestCase):
         )
         self.assertEqual(
             completions.create.call_args.kwargs["max_tokens"],
-            1000,
+            900,
         )
         messages = completions.create.call_args.kwargs["messages"]
         self.assertEqual([message["role"] for message in messages], ["system", "user"])
         self.assertEqual(messages[-1]["content"], "How should I handle a disagreement?")
         self.assertIn("BHAGAVAD GITA WISDOM", messages[0]["content"])
-        self.assertNotIn("Understanding Your Situation", messages[0]["content"])
+        self.assertIn("Understanding Your Situation", messages[0]["content"])
+        self.assertIn("4–5 direct, realistic, situation-specific actions", messages[0]["content"])
+        self.assertIn("180–250 words", messages[0]["content"])
         self.assertIn("Use Dharma and the project's knowledge base", messages[0]["content"])
         self.assertIn("do not call fear imaginary", messages[0]["content"])
 
@@ -64,8 +66,7 @@ class GenerationTests(unittest.TestCase):
         self.assertIn("begin\nwith ONE such verse", prompt)
         self.assertIn("chapter/verse reference exactly", prompt)
         self.assertIn("simple Hindi meaning", prompt)
-        self.assertIn("WHAT YOU CAN DO", prompt)
-        self.assertIn("2–3 specific, actionable suggestions", prompt)
+        self.assertIn("4–5 direct, realistic, situation-specific actions", prompt)
         self.assertIn("Ask no more than one focused question", prompt)
         self.assertIn("prioritize\nimmediate safety", prompt)
         self.assertIn("Never invent a source", prompt)
@@ -79,8 +80,42 @@ class GenerationTests(unittest.TestCase):
             is_language_request=False,
         )
 
-        self.assertIn("Do not restart the full format", prompt)
-        self.assertIn("Answer only the user's latest question", prompt)
+        self.assertIn("3–4 meaningful sentences", prompt)
+        self.assertIn("acknowledge the feeling or information", prompt.casefold())
+        self.assertIn("exactly ONE relevant", prompt)
+
+    def test_requested_relationship_follow_ups_remain_contextual(self):
+        history = [
+            {"role": "user", "content": "I am unable to forget someone."},
+            {
+                "role": "assistant",
+                "content": "### 🪷 Understanding Your Situation\nYou are carrying a difficult bond.",
+            },
+        ]
+        self.assertFalse(
+            dharma_ai._is_genuinely_new_topic(
+                "I still hope this person will come back.",
+                history,
+            )
+        )
+        self.assertFalse(
+            dharma_ai._is_genuinely_new_topic(
+                "I am afraid they will hurt me again.",
+                history,
+            )
+        )
+
+    def test_clear_career_topic_after_relationship_chat_is_treated_as_new_topic(self):
+        history = [
+            {"role": "user", "content": "I am unable to forget someone."},
+            {"role": "assistant", "content": "I am sorry this feels unresolved."},
+        ]
+        self.assertTrue(
+            dharma_ai._is_genuinely_new_topic(
+                "I need help with my career and a new job.",
+                history,
+            )
+        )
 
     def test_retrieval_context_deduplicates_exact_text_and_keeps_first_match(self):
         items = [
@@ -112,7 +147,7 @@ class GenerationTests(unittest.TestCase):
         )
 
         with patch.object(dharma_ai, "GROQ_MODEL", "configured/test-model"):
-            with self.assertRaisesRegex(RuntimeError, "could not complete"):
+            with self.assertRaisesRegex(RuntimeError, "Groq provider rejected"):
                 dharma_ai.generate_response("How should I act?")
 
         create.assert_called_once()
@@ -225,10 +260,10 @@ class GenerationTests(unittest.TestCase):
             sum(message["content"] == "Explain reasons." for message in messages),
             1,
         )
-        self.assertIn("Do not repeat the original answer", messages[0]["content"])
-        self.assertIn("2–5 sentences", messages[0]["content"])
+        self.assertIn("Do not repeat the complete response structure", messages[0]["content"])
+        self.assertIn("3–4 meaningful sentences", messages[0]["content"])
         self.assertIn("Start with one small action.", messages[2]["content"])
-        self.assertEqual(completions.create.call_args.kwargs["max_tokens"], 600)
+        self.assertEqual(completions.create.call_args.kwargs["max_tokens"], 500)
 
     @patch.dict(os.environ, {"GROQ_API_KEY": "test-key"})
     @patch("dharma_ai.load_groq")

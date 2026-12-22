@@ -25,7 +25,28 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-API_BASE_URL = os.getenv("API_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
+def get_deployment_config(key: str, default: str | None = None) -> str | None:
+    """Read configuration from Streamlit secrets or the process environment."""
+    try:
+        secret_value = st.secrets.get(key)
+        if secret_value:
+            return str(secret_value).strip()
+    except Exception:
+        pass
+
+    environment_value = os.getenv(key)
+    return str(environment_value).strip() if environment_value else default
+
+
+for _config_key in ("GROQ_API_KEY", "GROQ_MODEL", "API_BASE_URL"):
+    _config_value = get_deployment_config(_config_key)
+    if _config_value:
+        os.environ[_config_key] = _config_value
+
+API_BASE_URL = get_deployment_config(
+    "API_BASE_URL",
+    "http://127.0.0.1:8000",
+).rstrip("/")
 APP_DIR = Path(__file__).resolve().parent
 
 # ============================================================
@@ -2247,8 +2268,8 @@ else:
             try:
                 if not st.session_state.ai_warmup_complete.is_set():
                     st.info(t("starting_ai"))
-                if not st.session_state.ai_warmup_complete.wait(timeout=300):
-                    raise TimeoutError("AI startup did not finish within 300 seconds.")
+                if not st.session_state.ai_warmup_complete.wait(timeout=180):
+                    raise TimeoutError("AI startup did not finish within 180 seconds.")
                 final_render_started = time.perf_counter()
                 response_placeholder.markdown(
                     f"""
@@ -2280,9 +2301,17 @@ else:
                     language=st.session_state.language,
                     on_token=on_stream_token,
                 )
-            except Exception:
+            except Exception as exc:
                 logging.exception("Chat response generation failed")
-                ai_reply = t("ai_error")
+                error_text = str(exc)
+                if (
+                    "GROQ_API_KEY" in error_text
+                    or "Groq" in error_text
+                    or "configured AI model" in error_text
+                ):
+                    ai_reply = error_text
+                else:
+                    ai_reply = t("ai_error")
 
         response_placeholder.markdown(
             f"""

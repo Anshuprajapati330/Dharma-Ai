@@ -91,6 +91,20 @@ python -m pytest -q
 
 ## Deployment
 
+For Streamlit Cloud, configure these values in **App settings -> Secrets**:
+
+```toml
+GROQ_API_KEY="your-active-groq-api-key"
+GROQ_MODEL="openai/gpt-oss-20b"
+API_BASE_URL="https://dharma-ai-api.onrender.com"
+```
+
+Revoke any key that was previously committed to source control and use a newly
+generated key. After changing secrets or redeploying the app, reboot the
+Streamlit service. A `401` or "invalid API key" result means the key is missing,
+revoked, or incorrect; a `429` result means the provider quota or rate limit
+was reached.
+
 - Docker: build with `docker build -t dharma-ai .`
 - Render: the included `render.yaml` defines separate API and Streamlit services.
 - Configure a managed PostgreSQL database and set its connection string as the API service's `DATABASE_URL`.

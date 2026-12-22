@@ -55,7 +55,55 @@ def load_groq() -> Groq:
     api_key = os.getenv("GROQ_API_KEY")
     if not api_key:
         raise EnvironmentError("Missing GROQ_API_KEY.")
+    if api_key.strip().lower() in {
+        "replace-with-your-groq-api-key",
+        "your_groq_api_key_here",
+        "your-active-groq-api-key",
+        "your-api-key",
+    }:
+        raise EnvironmentError("GROQ_API_KEY is not configured with an active key.")
     return Groq(api_key=api_key)
+
+
+def _provider_error_message(error: Exception) -> str:
+    status_code = getattr(error, "status_code", None)
+    response = getattr(error, "response", None)
+    response_status = getattr(response, "status_code", None)
+    if status_code is None:
+        status_code = response_status
+
+    response_body = ""
+    if response is not None:
+        try:
+            response_body = str(response.json()).lower()
+        except Exception:
+            response_body = str(getattr(response, "text", "")).lower()
+
+    error_name = error.__class__.__name__.lower()
+    message = f"{str(error).lower()} {response_body}"
+
+    if status_code == 401 or "invalid api key" in message or "authentication" in error_name:
+        return "GROQ_API_KEY is invalid or revoked."
+    if status_code == 403 or "access denied" in message:
+        return "The Groq account does not have access to the configured model."
+    if status_code == 429 or "rate limit" in message or "quota" in message:
+        return "The Groq provider quota or rate limit was exceeded."
+    if status_code == 404 or ("model" in message and "not found" in message):
+        return f"The configured Groq model ({GROQ_MODEL}) was not found."
+    if status_code == 400 or "tool_use" in message or "invalid request" in message:
+        return f"The Groq request was rejected as invalid (HTTP 400)."
+    if status_code is not None and status_code >= 500:
+        return f"The Groq provider returned a server error (HTTP {status_code})."
+    if "timeout" in error_name or "timed out" in message:
+        return "The Groq request timed out."
+    if "connection" in error_name or "connect" in message:
+        return "The Groq provider could not be reached."
+    detail = str(error).strip()
+    if len(detail) > 240:
+        detail = detail[:237] + "..."
+    if detail:
+        return f"The Groq provider rejected or could not complete the request: {detail}"
+    return "The Groq provider rejected or could not complete the request."
 
 
 @lru_cache(maxsize=1)
@@ -223,6 +271,52 @@ def _is_contextual_follow_up(query: str) -> bool:
     return any(re.search(pattern, normalized) for pattern in _FOLLOW_UP_PATTERNS)
 
 
+_NEW_TOPIC_PATTERNS = (
+    r"\bcareer\b",
+    r"\bjob\b",
+    r"\bwork\b",
+    r"\bexam\b",
+    r"\bfamily\b",
+    r"\bmother\b",
+    r"\bfather\b",
+    r"\bsister\b",
+    r"\bbrother\b",
+    r"\bfriend\b",
+    r"\bcolleague\b",
+    r"\bboss\b",
+    r"\bethical dilemma\b",
+    r"\bmoral dilemma\b",
+    r"\bstress\b",
+    r"\banxious\b",
+    r"\banxiety\b",
+    r"\bmoney\b",
+    r"\bbusiness\b",
+    r"\bparivaar\b",
+    r"\bfamily\b",
+    r"परिवार",
+    r"करियर",
+    r"नौकरी",
+    r"परीक्षा",
+    r"तनाव",
+    r"दुविधा",
+)
+
+
+def _is_genuinely_new_topic(query: str, history: list[dict[str, str]]) -> bool:
+    if not history:
+        return True
+    normalized = _preprocess_query(query).casefold()
+    if any(re.search(pattern, normalized) for pattern in _NEW_TOPIC_PATTERNS):
+        prior_user_text = " ".join(
+            message["content"].casefold()
+            for message in history
+            if message["role"] == "user"
+        )
+        if not any(re.search(pattern, prior_user_text) for pattern in _NEW_TOPIC_PATTERNS):
+            return True
+    return False
+
+
 def _is_explicit_language_request(query: str) -> bool:
     normalized = _preprocess_query(query).casefold()
     return bool(
@@ -323,19 +417,39 @@ def _build_system_prompt(
         )
     elif is_follow_up:
         follow_up_guidance = (
-            "This is a contextual follow-up. Answer only the user's latest question "
-            "by referring to the preceding exchange. Explain reasons when asked, give "
-            "clear actionable advice when asked what to do, or one realistic example "
-            "when requested. Use retrieved knowledge only when it adds value. Do not "
-            "restart the full format. Do not repeat the original answer. If the user "
-            "is sharing feelings, respond empathetically. Usually use 2–5 sentences."
+            "This is a contextual follow-up. First acknowledge the feeling or information "
+            "the user has just shared, then respond in 3–4 meaningful sentences unless "
+            "a one-sentence safety response is necessary. Maintain the original problem "
+            "and emotional context. Do not repeat the complete response structure or "
+            "restate previous suggestions unnecessarily. Include one relevant retrieved "
+            "verse, teaching, story, or ethical perspective only when it genuinely adds "
+            "value; explain the connection briefly. End with exactly ONE relevant "
+            "follow-up question. Keep the tone natural, calm, and conversational."
         )
     else:
         follow_up_guidance = (
-            "Address the current request directly. Give a complete, useful answer: "
-            "include the reasoning, relevant trade-offs, and practical next step when "
-            "they matter. Use natural paragraphs; add headings or examples only when "
-            "helpful. Do not stop mid-thought."
+            "This is the first response to a new conversation or a genuinely new topic. "
+            "Give a moderately detailed, structured answer of approximately 180–250 words "
+            "for a substantive personal question. Use these exact sections in order:\n"
+            "### 🪷 Understanding Your Situation\n"
+            "Acknowledge the user's actual problem and emotional state naturally.\n"
+            "### 📖 Wisdom from [Relevant Source]\n"
+            "Select ONE genuinely relevant retrieved teaching or verse. Include the "
+            "original verse and chapter/verse number only when available in the retrieved "
+            "context. Give a simple meaning, brief origin/context, and explain why it "
+            "matters to this user. Never invent a quotation or reference.\n"
+            "### 📚 Story Time (Optional)\n"
+            "Include a short real retrieved story only when it genuinely helps. Name the "
+            "actual source, summarize briefly, explain the lesson, and connect it to the "
+            "user. Skip this section when no suitable retrieved story is available or a "
+            "story would not add clarity.\n"
+            "### 💡 Practical Guidance\n"
+            "Give 4–5 direct, realistic, situation-specific actions. Do not give generic "
+            "motivational advice.\n"
+            "### 🌱 A Thought to Remember\n"
+            "End with one comforting, realistic, meaningful thought.\n"
+            "### 💬 Follow-up Question\n"
+            "Ask exactly ONE thoughtful question that invites useful context."
         )
 
     decision_guidance = """
@@ -364,14 +478,13 @@ they genuinely clarify the user's dilemma. Do not introduce a philosopher just
 to fill a section.
 
 PERSONAL PROBLEMS AND ETHICAL DILEMMAS
-For a substantive personal problem, after any relevant Gita verse, use these
-concise sections:
-WISDOM AND PERSPECTIVE — one or two relevant perspectives, only if they add value.
-WHAT YOU CAN DO — 2–3 specific, actionable suggestions, not a long checklist.
-A THOUGHT TO HOLD ON TO — one comforting, meaningful closing sentence.
-FOLLOW-UP QUESTION — ask ONE focused question that could improve the guidance.
-Do not force this structure for simple factual questions, spiritual questions
-that are not personal dilemmas, or follow-up turns.
+For simple factual, purely spiritual, or clearly informational questions, answer
+directly rather than forcing the personal-guidance template.
+On the first response, practical suggestions must address the user's actual choice,
+emotions, constraints, and likely next step. Use 4–5 suggestions, not 2–3.
+On later turns, preserve context and avoid repeating the whole template or previous
+suggestions. Do not use the same story or verse repeatedly if the conversation history
+shows it was already used.
 
 CARE, SAFETY, AND JUDGMENT
 Be compassionate, emotionally intelligent, calm, non-judgmental, and specific.
@@ -444,7 +557,7 @@ def generate_response(
     started = perf_counter()
     current_query = _preprocess_query(query)
     history = _prepare_conversation_history(conversation_history, current_query)
-    is_follow_up = _is_contextual_follow_up(current_query) and bool(history)
+    is_follow_up = bool(history) and not _is_genuinely_new_topic(current_query, history)
     is_language_request = _is_explicit_language_request(current_query)
     effective_language = _response_language(current_query, language)
     is_hindi = effective_language == "hi"
@@ -491,15 +604,24 @@ def generate_response(
         if not items:
             return (
                 "मुझे ज्ञानकोश में इस विषय पर पर्याप्त सामग्री नहीं मिली। "
-                "कृपया अपना प्रश्न थोड़ा और स्पष्ट करें।"
+                "कृपया थोड़ा और संदर्भ साझा करें ताकि मैं आपकी स्थिति बेहतर समझ सकूँ।"
                 if is_hindi
                 else "I couldn't find a sufficiently relevant teaching in the "
-                "knowledge base. Please add a little more context to your question."
+                "knowledge base. Please share a little more context so I can "
+                "understand your situation better."
             )
-        document = str(items[0].get("doc", "")).strip()
-        if len(document) > 500:
-            document = document[:497].rsplit(" ", 1)[0] + "..."
-        return f"{document}\n\n— {_format_reference(items[0])}"
+        reference = _format_reference(items[0])
+        if is_hindi:
+            return (
+                "ज्ञानकोश में इस विषय से जुड़ा संदर्भ मिला है, लेकिन Groq API "
+                "अभी उपलब्ध नहीं है। कृपया API कॉन्फ़िगरेशन जाँचें या अपना "
+                f"प्रश्न थोड़ा और स्पष्ट करें। संदर्भ: {reference}"
+            )
+        return (
+            "I found relevant material in the knowledge base, but the Groq API "
+            "is not available right now. Please check the API configuration "
+            f"or add more context to your question. Reference: {reference}"
+        )
 
     model_messages = [
         {
@@ -523,7 +645,7 @@ def generate_response(
         is_follow_up,
     )
 
-    max_tokens = 600 if is_follow_up else 1000
+    max_tokens = 500 if is_follow_up else 900
     generation_started = perf_counter()
     first_token_at = None
     response_parts = []
@@ -575,8 +697,8 @@ def generate_response(
     except Exception as model_error:
         logger.exception("Configured Groq model %s failed", GROQ_MODEL)
         raise RuntimeError(
-            f"The configured AI model ({GROQ_MODEL}) could not complete the request. "
-            "Check provider connectivity, model access, or quota."
+            f"{_provider_error_message(model_error)} "
+            f"Model: {GROQ_MODEL}."
         ) from model_error
 
     answer = "".join(response_parts).strip()
