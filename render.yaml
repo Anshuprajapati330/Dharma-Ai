@@ -15,7 +15,7 @@ services:
       - key: GROQ_API_KEY
         sync: false
       - key: CORS_ORIGINS
-        value: https://dharma-ai-frontend.onrender.com
+        value: https://dharma-ai-chatbot.streamlit.app,https://dharma-ai-frontend.onrender.com
 
   - type: web
     name: dharma-ai-frontend

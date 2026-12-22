@@ -49,6 +49,11 @@ API_BASE_URL = get_deployment_config(
 ).rstrip("/")
 APP_DIR = Path(__file__).resolve().parent
 
+try:
+    API_BASE_URL = str(st.secrets.get("API_BASE_URL", API_BASE_URL)).rstrip("/")
+except Exception:
+    pass
+
 # ============================================================
 # BILINGUAL UI DICTIONARY
 # ============================================================
@@ -187,8 +192,13 @@ _backend_process = None
 def ensure_backend():
     """Ensure the FastAPI backend is running locally."""
     global _backend_process
+    health_timeout = (
+        0.75
+        if API_BASE_URL.startswith(("http://127.0.0.1", "http://localhost"))
+        else 120
+    )
     try:
-        if requests.get(f"{API_BASE_URL}/health", timeout=0.75).ok:
+        if requests.get(f"{API_BASE_URL}/health", timeout=health_timeout).ok:
             return True
     except requests.RequestException:
         pass
@@ -327,6 +337,27 @@ def get_response_function():
 def get_translation_function():
     from dharma_ai import translate_text
     return translate_text
+
+def translate_via_configured_backend(text, target_language):
+    if not API_BASE_URL or API_BASE_URL.startswith(("http://127.0.0.1", "http://localhost")):
+        raise RuntimeError(
+            "The translation backend is not configured for this deployment."
+        )
+    response = requests.post(
+        f"{API_BASE_URL}/api/translate",
+        json={"text": text, "target_language": target_language},
+        timeout=30,
+    )
+    if not response.ok:
+        try:
+            detail = response.json().get("detail", "")
+        except Exception:
+            detail = response.text.strip()
+        raise RuntimeError(detail or f"Translation service failed ({response.status_code}).")
+    translated = response.json().get("translated", "").strip()
+    if not translated:
+        raise RuntimeError("The translation service returned empty text.")
+    return translated
 
 def t(key):
     """Retrieve localized string based on active language."""
@@ -1365,6 +1396,7 @@ async function dharmaPlayServerAudio(text, lang, requestId) {
             currentAudioObjectUrl = null;
         }
         currentSpeechPaused = false;
+        throw err;
     } finally {
         if (currentAudioAbortController === controller) {
             currentAudioAbortController = null;
@@ -1425,7 +1457,33 @@ async function dharmaSpeak(text, targetLang) {
     }
     if (requestId !== speechRequestId) return;
 
-    return dharmaPlayServerAudio(cleanText, targetLang, requestId);
+    try {
+        return await dharmaPlayServerAudio(cleanText, targetLang, requestId);
+    } catch (error) {
+        console.error('Configured backend audio failed:', error);
+    }
+
+    if (requestId !== speechRequestId) return;
+    if (!('speechSynthesis' in window)) {
+        showVoiceStatus('Audio is unavailable in this browser.', 5000);
+        return;
+    }
+
+    const fallbackUtterance = new SpeechSynthesisUtterance(cleanText);
+    fallbackUtterance.lang = targetLang === 'hi' ? 'hi-IN' : 'en-US';
+    fallbackUtterance.rate = 0.92;
+    fallbackUtterance.pitch = 1;
+    fallbackUtterance.onstart = () => showVoiceStatus(
+        targetLang === 'hi' ? '🔊 Playing Hindi audio.' : '🔊 Playing English audio.',
+        15000
+    );
+    fallbackUtterance.onend = () => showVoiceStatus('Playback completed.', 2000);
+    fallbackUtterance.onerror = (event) => {
+        console.error('Browser speech playback failed:', event);
+        showVoiceStatus('Audio playback is unavailable. Try a supported browser.', 5000);
+    };
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(fallbackUtterance);
 }
 
 if (!window.dharmaChatActionHandlerInstalled) {
@@ -1669,7 +1727,6 @@ if (!window.dharmaVoiceClickHandlerInstalled) {
 # ============================================================
 # LOGIN / SIGNUP VIEW (Preserved & Enhanced)
 # ============================================================
-start_ai_warmup()
 
 wisdom = st.session_state.daily_wisdom
 wisdom_text = wisdom["hindi"] if st.session_state.language == "hi" else wisdom["english"]
@@ -2114,8 +2171,14 @@ else:
             if translate_clicked:
                 with st.spinner("Translating..."):
                     try:
-                        trans_fn = get_translation_function()
-                        translated = trans_fn(last_content, target_language=target_lang)
+                        try:
+                            translated = translate_via_configured_backend(
+                                last_content,
+                                target_language=target_lang,
+                            )
+                        except RuntimeError:
+                            trans_fn = get_translation_function()
+                            translated = trans_fn(last_content, target_language=target_lang)
                         if not translated.strip() or translated.strip() == last_content.strip():
                             raise RuntimeError("The translation service returned the original text.")
                         st.session_state.translations[last_idx] = translated
@@ -2266,6 +2329,7 @@ else:
 
         with st.spinner(t("generating_response")):
             try:
+                start_ai_warmup()
                 if not st.session_state.ai_warmup_complete.is_set():
                     st.info(t("starting_ai"))
                 if not st.session_state.ai_warmup_complete.wait(timeout=180):
